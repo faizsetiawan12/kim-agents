@@ -9,6 +9,7 @@ import re
 import signal
 
 from operations import Store, SERVICES, card, send_telegram
+import katma_pipeline
 
 
 def run(args, **kwargs):
@@ -64,7 +65,7 @@ def paused(store):
 def control(store, action):
     initialize(store)
     if action == 'status':
-        return status(store) + ('\nAutomatic repairs are paused.' if paused(store) else '\nAutomatic repairs are enabled.')
+        return status(store) + '\n' + katma_pipeline.status(store.path.parent.parent) + ('\nAutomatic repairs are paused.' if paused(store) else '\nAutomatic repairs are enabled.')
     with store.db:
         store.db.execute("INSERT INTO settings VALUES ('paused',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value", ('yes' if action == 'pause' else 'no',))
     return 'Automatic repairs paused; monitoring continues.' if action == 'pause' else 'Automatic repairs enabled.'
@@ -91,6 +92,7 @@ def approve_repair(store, incident, scope, new_budget=False):
 def tick(store):
     # cron's flock serializes scheduled runs. This file lock also protects manual invocations.
     with store.exclusive('check'):
+        katma_pipeline.observe(store, store.path.parent.parent)
         for label, unit in SERVICES.items():
             healthy = probe(unit)
             store.observe(label, healthy, 'The service check failed. Ops is investigating and will report the result.')
@@ -118,30 +120,31 @@ def repair(store, home):
             return
         for row in store.status():
             target = row['target']
-            if row['healthy'] or probe(SERVICES[target]):
+            pipeline = target == katma_pipeline.TARGET
+            if row['healthy'] or (not katma_pipeline.ready_to_investigate(home) if pipeline else probe(SERVICES[target])):
                 continue
             attempt = store.claim_repair(target)
             if attempt is None:
                 continue
             if row['blocked']:
                 continue
-            prompt = f'''Investigate and repair this KIM infrastructure incident now.
-Target: {target}. Unit: {SERVICES[target]}. Persisted AI attempt: {attempt}/2.
+            prompt = f'''Investigate this KIM operational incident now.
+Target: {target}. Unit: {SERVICES.get(target, 'product pipeline')}. Persisted AI attempt: {attempt}/2.
 Incident ID: {row['incident_id']}. Prior evidence: {row['evidence'] or 'None'}.
-Service failed its configured check. Recheck before acting.
+The target failed its configured check. Recheck before acting.
 Use the ops-repair skill and all six selected engineering skills in its instructions.
-Expected behavior: the named service starts, passes its own readiness check, and remains running.
+{"Expected behavior: KATMA's verified update is confirmed in production." if pipeline else 'Expected behavior: the named service starts, passes its readiness check, and remains running.'}
 A process being active alone is not proof that requests or Telegram routing work.
 For code changes: create an incident issue in the affected repository, a NEW git worktree,
 a failing public-interface test, fix, two independent reviews, PR and green checks.
 Automerge/deploy only reversible operational changes with a tested rollback and real recovery check.
 Approval exceptions: trading decisions/orders, credentials, permanent data deletion, spending.
-KATMA integration is deferred. Do not edit KATMA or kim-data or enable their jobs.
+{katma_pipeline.incident_prompt(home) if pipeline else 'This is a Kotrade service incident. Preserve KATMA and kim-data.'}
 Do not change other profiles' models, memory, permissions, or bot routes.
 Never print credentials or dump config/auth files. Send no messages yourself: return a concise
 result; the deterministic supervisor handles notifications. Return BLOCKED if approval is needed.
 If unable to reproduce, do not invent a fix. Exit with the exact blocker.
-Return ONLY one JSON object: {{"status":"fixed|unresolved|blocked", "summary":"reason or precise action required", "issue_url":"", "pr_url":"", "evidence":[]}}.
+Return ONLY one JSON object: {{"status":"fixed|unresolved|blocked|source_data", "summary":"reason or precise action required", "issue_url":"", "pr_url":"", "evidence":[]}}.
 A blocked approval must identify exactly what Faiz must approve. Reuse the prior incident issue.
 
 '''
@@ -162,20 +165,30 @@ A blocked approval must identify exactly what Faiz must approve. Reuse the prior
                 log.chmod(0o600)
                 try:
                     outcome, _ = json.JSONDecoder().raw_decode(summary[summary.index('{'):])
-                    if outcome.get('status') not in ('fixed', 'unresolved', 'blocked') or not isinstance(outcome.get('summary'), str):
+                    if outcome.get('status') not in ('fixed', 'unresolved', 'blocked', 'source_data') or not isinstance(outcome.get('summary'), str):
                         raise ValueError('Invalid worker outcome')
                 except (ValueError, TypeError, AttributeError):
                     outcome = {'status':'unresolved', 'summary':'The worker did not return a valid repair result.'}
+                if pipeline and outcome['status'] == 'source_data':
+                    outcome['raw_digest'] = katma_pipeline.snapshot(home).get('raw_digest')
                 store.outcome(target, outcome)
+                if pipeline and outcome['status'] == 'source_data':
+                    notify(store, '⚠️ Ops — KATMA source data needs correction', 'The source data is unavailable or inconsistent. Code repairs have stopped; scheduled data retries continue.')
+                    store.deliver(send_telegram)
+                    break
                 if outcome['status'] == 'blocked':
                     notify(store, '🔴 Ops — Your approval is needed', outcome['summary'][:1000])
                     store.deliver(send_telegram)
                     break
+                if pipeline and outcome['status'] == 'fixed':
+                    if 'started' in katma_pipeline.retry(home):
+                        break
             except (OSError, subprocess.TimeoutExpired):
                 notify(store, '🔴 Ops — Investigation interrupted', 'The repair worker failed or exceeded its time limit. The attempt remains counted.')
             # Never announce repair success solely from the model's final answer.
-            healthy = probe(SERVICES[target])
-            store.observe(target, healthy, 'The configured check still fails after investigation.')
+            healthy = (katma_pipeline.snapshot(home).get('status') in ('success', 'partial')
+                       and bool(katma_pipeline.snapshot(home).get('production_sha256'))) if pipeline else probe(SERVICES[target])
+            store.observe(target, healthy, 'The configured check still fails after investigation.', notify=not pipeline)
             if healthy:
                 store.confirm_recovery(target)
             if not healthy:
@@ -184,14 +197,14 @@ A blocked approval must identify exactly what Faiz must approve. Reuse the prior
                           else 'The service is still unavailable. One AI attempt remains.')
                 notify(store, title, detail)
             else:
-                notify(store, '🟡 Ops — Service is running', 'The configured check passed after investigation. Full repair evidence is available from Ops.')
+                notify(store, '✅ Ops — KATMA publication confirmed' if pipeline else '🟡 Ops — Service is running', 'Verified data is confirmed in production.' if pipeline else 'The configured check passed after investigation. Full repair evidence is available from Ops.')
             store.deliver(send_telegram)
             break
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=('check', 'repair', 'status', 'pause', 'resume', 'delivery-test', 'approve-repair'))
+    parser.add_argument('action', choices=('check', 'repair', 'status', 'pause', 'resume', 'delivery-test', 'approve-repair', 'katma-status', 'katma-retry', 'katma-failed'))
     parser.add_argument('--home', type=Path, default=Path(os.environ.get('KIM_OPS_HOME', str(Path.home()/'.hermes/profiles/kim-ops'))))
     parser.add_argument('--incident', default='')
     parser.add_argument('--approval', default='')
@@ -201,7 +214,12 @@ def main():
     store = Store(home / 'runtime' / 'operations.sqlite')
     initialize(store)
     try:
-        if args.action == 'approve-repair': print(approve_repair(store, args.incident, args.approval, args.new_budget))
+        if args.action == 'katma-status': print(katma_pipeline.status(home))
+        elif args.action == 'katma-retry': print(katma_pipeline.retry(home))
+        elif args.action == 'katma-failed':
+            notify(store, '🔴 Ops — KATMA processing stopped', 'The scheduled process could not finish. Ask Ops to retry the update.')
+            store.deliver(send_telegram)
+        elif args.action == 'approve-repair': print(approve_repair(store, args.incident, args.approval, args.new_budget))
         elif args.action == 'check': tick(store)
         elif args.action == 'repair': repair(store, home)
         elif args.action == 'delivery-test':

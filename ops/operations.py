@@ -1,4 +1,5 @@
 """Durable incident accounting and deterministic Telegram cards; no model calls."""
+from html import escape
 import argparse
 import fcntl
 from contextlib import contextmanager
@@ -14,7 +15,7 @@ import urllib.request
 
 def card(title, reason):
     stamp = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7))).strftime('%H:%M WIB')
-    return f'{title}\n\n• {reason}\n\n{stamp} · Ask Ops for incident details.'
+    return f'<b>{escape(title)}</b>\n\n• {escape(reason)}\n\n{stamp} · Ask Ops for incident details.'
 
 
 class Store:
@@ -34,17 +35,25 @@ class Store:
         for name, definition in [('incident_id', "TEXT NOT NULL DEFAULT ''"), ('blocked', 'INTEGER NOT NULL DEFAULT 0'), ('evidence', "TEXT NOT NULL DEFAULT ''")]:
             if name not in columns:
                 self.db.execute(f'ALTER TABLE incidents ADD COLUMN {name} {definition}')
+        outbox_columns = {row[1] for row in self.db.execute('PRAGMA table_info(outbox)')}
+        if 'event_key' not in outbox_columns:
+            self.db.execute('ALTER TABLE outbox ADD COLUMN event_key TEXT')
+        self.db.execute('CREATE UNIQUE INDEX IF NOT EXISTS outbox_event_key ON outbox(event_key)')
         self.db.commit()
+
+    def enqueue(self, event_key, body):
+        with self.db:
+            self.db.execute('INSERT OR IGNORE INTO outbox(body,event_key) VALUES (?,?)', (body,event_key))
 
     def close(self):
         self.db.close()
 
-    def observe(self, target, healthy, detail):
+    def observe(self, target, healthy, detail, *, notify=True):
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             previous = self.db.execute('SELECT healthy FROM incidents WHERE target=?', (target,)).fetchone()
             changed = previous is None or bool(previous[0]) != healthy
-            if changed and (not healthy or previous is not None):
+            if notify and changed and (not healthy or previous is not None):
                 title = f'🟢 Ops — {target} check passed again' if healthy else f'🔴 Ops — {target} unavailable'
                 body = 'The configured check passed. This alone does not establish application recovery.' if healthy else detail
                 self.db.execute('INSERT INTO outbox(body) VALUES (?)', (card(title, body),))
@@ -80,7 +89,7 @@ class Store:
                 data[key] = previous[key]
         with self.db:
             self.db.execute('UPDATE incidents SET blocked=?,evidence=? WHERE target=?',
-                            (int(data.get('status') == 'blocked'), json.dumps(data), target))
+                            (int(data.get('status') in ('blocked', 'source_data')), json.dumps(data), target))
 
     @contextmanager
     def exclusive(self, purpose, blocking=True):
@@ -113,7 +122,7 @@ class Store:
 def send_telegram(body):
     token = os.environ['KIM_OPS_TELEGRAM_TOKEN']
     chat = os.environ['KIM_OPS_TELEGRAM_CHAT_ID']
-    payload = json.dumps({'chat_id': chat, 'text': body}).encode()
+    payload = json.dumps({'chat_id': chat, 'text': body, 'parse_mode': 'HTML'}).encode()
     req = urllib.request.Request(f'https://api.telegram.org/bot{token}/sendMessage', data=payload,
                                  headers={'Content-Type': 'application/json'})
     # Do not expose HTTP exceptions containing the bot token in their URL.

@@ -59,6 +59,21 @@ async def approve(raw_args='', source=None, **kwargs):
     return await asyncio.to_thread(perform)
 
 
+async def katma_status(raw_args='', source=None, **kwargs):
+    if not authorized(source): return 'This command is private to Faiz.'
+    return await asyncio.to_thread(execute, 'katma-status')
+
+
+async def katma_retry(raw_args='', source=None, **kwargs):
+    if not authorized(source): return 'This command is private to Faiz.'
+    return await asyncio.to_thread(execute, 'katma-retry')
+
+
+def katma_tool(args, **kwargs):
+    action = 'katma-retry' if args.get('action') == 'retry' else 'katma-status'
+    return json.dumps({'result': execute(action)})
+
+
 def status_tool(args, **kwargs):
     return json.dumps({'status': execute('status')})
 
@@ -66,6 +81,11 @@ def status_tool(args, **kwargs):
 def register(ctx):
     from .provider import install
     install()
+    ctx.register_command('katma_status', katma_status, description='Read KATMA data and update status; no AI')
+    ctx.register_command('katma_retry', katma_retry, description='Retry KATMA update; preserve verification')
+    ctx.register_tool(name='katma_pipeline', toolset='ops', handler=katma_tool,
+        schema={'name':'katma_pipeline','description':'Read KATMA status or retry its daily update when Faiz asks.', 'parameters':{'type':'object','properties':{'action':{'type':'string','enum':['status','retry']}}, 'required':['action']}},
+        description='KATMA data status and guarded retry', emoji='📊')
     ctx.register_command('approve_repair', approve, description='Approve one incident action; preserve budget unless new-budget is explicit')
     ctx.register_command('health', health, description='Checked KIM service status; no AI')
     ctx.register_command('pause_repairs', pause, description='Pause automatic repairs; keep monitoring')

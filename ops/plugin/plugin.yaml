@@ -3,9 +3,12 @@ version: 1.0.0
 description: Deterministic private Ops health and repair controls.
 author: Faiz
 provides_commands:
+  - katma_status
+  - katma_retry
   - health
   - pause_repairs
   - resume_repairs
   - approve_repair
 provides_tools:
   - ops_status
+  - katma_pipeline

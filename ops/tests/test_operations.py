@@ -1,4 +1,5 @@
 import importlib.util
+from pathlib import Path
 import pathlib
 import tempfile
 import unittest
@@ -109,3 +110,23 @@ class IncidentEvidenceTest(unittest.TestCase):
             store.outcome('gateway', {'status':'blocked','summary':'Access approval required.','issue_url':''})
             self.assertIn('https://example.test/issues/1',store.status()[0]['evidence'])
             self.assertIsNone(store.claim_repair('gateway'))
+
+
+class PipelineDeliveryTest(unittest.TestCase):
+    def test_duplicate_result_is_saved_once_and_survives_failed_delivery(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'ops.sqlite'
+            store = ops.Store(path)
+            store.enqueue('katma:2026-04-10:partial', 'Stockbit prices published.')
+            store.enqueue('katma:2026-04-10:partial', 'Stockbit prices published.')
+            def unavailable(body):
+                raise RuntimeError('Telegram unavailable')
+            with self.assertRaises(RuntimeError):
+                store.deliver(unavailable)
+            store.close()
+            store = ops.Store(path)
+            self.addCleanup(store.close)
+            sent = []
+            store.deliver(sent.append)
+            store.deliver(sent.append)
+            self.assertEqual(sent, ['Stockbit prices published.'])
