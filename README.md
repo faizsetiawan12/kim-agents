@@ -5,7 +5,7 @@ Public monorepo of KIM agent workspaces.
 ## Agents
 
 - `pm/` — work management (WhatsApp, Notion).
-- `ops/` — infrastructure, pipelines, Kotrade operations.
+- Ops — source and live workspace: `~/.hermes/profiles/kim-ops/` (the old `ops/` is a navigation pointer).
 - `growth/` — commercial outreach (idle/standby).
 - `accountant/` — frozen reference. Live copy: `~/.hermes/profiles/kim-accountant/` (moved 2026-11-01; see `accountant/MOVED.md`).
 - `archive/chief/`, `archive/quant/` — retired workspaces.
