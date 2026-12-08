@@ -32,7 +32,7 @@ Ask the principal which signal artifact to inspect. If you cannot list the
 artifact directory yourself, ask the principal to paste the output of:
 
 ```bash
-ls /home/faiz/KIM/repos/sekuritasmology/modules/signal_generator/data/signals/
+ls /home/faiz/kim/repos/sekuritasmology/modules/signal_generator/data/signals/
 ```
 
 or ask Ops to run `inspect_signal_artifact(path)` and paste results.
@@ -115,7 +115,7 @@ message to the Ops agent):
 BACKTEST REQUEST from Quant
 
 run_id: <YYYYMMDD_HHMMSS_WIB>
-signal_artifact_path: /home/faiz/KIM/repos/sekuritasmology/modules/signal_generator/data/signals/<artifact>
+signal_artifact_path: /home/faiz/kim/repos/sekuritasmology/modules/signal_generator/data/signals/<artifact>
 start_signal_date: <date or null>
 end_signal_date: <date or null>
 rank_by: <column or null>
@@ -139,7 +139,7 @@ lot_size: <int>
 report_mode: both
 
 Instructions:
-1. cd /home/faiz/KIM/repos/sekuritasmology
+1. cd /home/faiz/kim/repos/sekuritasmology
 2. Run the canonical backtest via the canonical interpreter.
 3. On completion, return the PDF report path to the requester for manual
 delivery to #research with caption

@@ -35,7 +35,7 @@ def read_kotrade_live_snapshot() -> dict[str, Any] | None:
             "-c",
             (
                 "import sys, json; "
-                "sys.path.insert(0, '/home/faiz/KIM/repos/kotrade'); "
+                "sys.path.insert(0, '/home/faiz/kim/repos/kotrade'); "
                 "from modules.live_execution.scripts import portfolio; "
                 "snap = portfolio.fetch_portfolio_snapshot(validate_session=False); "
                 "print(json.dumps(snap))"
@@ -51,7 +51,7 @@ def read_kotrade_live_snapshot() -> dict[str, Any] | None:
 
     # In-process fallback attempt
     try:
-        kotrade_path = "/home/faiz/KIM/repos/kotrade"
+        kotrade_path = "/home/faiz/kim/repos/kotrade"
         if kotrade_path not in sys.path:
             sys.path.insert(0, kotrade_path)
         from modules.live_execution.scripts import portfolio as live_portfolio  # type: ignore
